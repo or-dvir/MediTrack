@@ -1,6 +1,6 @@
 # MediTrack - Design & Implementation Spec
 
-> **Single source of truth.** Every decision or change goes in this document. Agents implement from this file. Status: **DRAFT** - implementation in progress. Anything marked `OPEN` or `RESEARCH` is not decided; do not implement it until resolved. Ask Or. "MediTrack" is a temporary working name (see Section 9).
+> **Single source of truth.** Every decision or change goes in this document. Agents implement from this file. Status: **DRAFT** - authentication flow and disclaimer are in final review; the data model and the remaining screens are still open. Anything marked `OPEN` or `RESEARCH` is not decided; do not implement it until resolved. Ask Or. "MediTrack" is a temporary working name (see Section 9).
 
 ---
 
@@ -203,6 +203,7 @@ Source: `github.com/or-dvir/agents-config/rules.md`.
 - How multi-condition dosage is stored (see 2.2).
 - Global search across all profiles of the account (client-side over cached data is the working assumption; Firestore has no full-text search).
 - MVP fields to cover: active/inactive state, optional profile birth date, default-profile marker, the account document (accepted disclaimer version and time, and the account-deletion marker, Section 10.8). All user data lives under one root per user in a logical nested structure, not flat (Section 10.8). Future features (archive, opened/expiry dates, weight, categories) must not be stored yet, but the model should not make them hard to add.
+- **Document count matters.** Account deletion (Section 10.8) removes one document at a time and the free plan allows about 20,000 deletes per day for the whole project; reads and writes are also counted per document. The data model must therefore keep the number of documents small for high-volume data, for example by grouping history entries into one document per item per month, keyed by entry id so that two devices adding entries at the same time do not overwrite each other, while keeping a logical nested structure. The structure is decided with Or when the data model is designed; the supported deletion scale (Section 10.8) is the target to design against.
 - Security rules. They must require a verified email, so unverified users are blocked on the server side too.
 
 ### 7.2 Image encryption
@@ -230,8 +231,8 @@ Source: `github.com/or-dvir/agents-config/rules.md`.
 
 | Topic | Status |
 |---|---|
-| Firestore vs DB-style alternative | Revisit after spec is complete, before implementation |
-| Firestore data model | Open |
+| Firestore vs DB-style alternative | Decided: Firestore stays (Section 3). Revisit only if the data-model design exposes a blocking issue |
+| Firestore data model | Open. Design for a low document count (Section 7.1) and a logical nested structure under one root per user (Section 10.8) |
 | Image encryption design | Open |
 | Dosage structure (multiple conditions, frequency per condition) and its UI component | Open |
 | Dose recommendation by profile age/weight, and its warning design | Open, needs careful design |
@@ -514,6 +515,8 @@ One flow, used by the Decline dialog (Section 10.7) and later by the settings sc
 
 **Supported scale.** The client-side deletion is designed for about 20,000 Firestore documents total per account, including the account document, and 2,000 images in one run (placeholder numbers, Or to confirm). The free Firestore quota is 20,000 document deletes per project per day, so this scale uses the full daily allowance if no other deletes have used it; if the quota is exhausted, the deletion remains incomplete and can resume after quota reset. The agent verifies current quotas, handles quota errors as Incomplete with a specific message (placeholder: "Daily delete quota reached. Try again after it resets."), and tests both the supported dataset and retry after quota exhaustion; Or runs the tests (Section 12).
 
+**Before the data model exists.** The authentication flow and the disclaimer are implemented before the data model is designed. Until then the account document (`users/{uid}`) holds only the disclaimer acceptance and the deletion marker. The deletion flow is built with an extensible list of the user's data and image locations (at first only the account document), and every later feature adds its own locations and its own deletion tests. The Firestore rules start minimal: verified email, owner only, and the marker rule (Section 10.8).
+
 **Success.** Reported only when all three steps are complete. Deleting the Auth user signs the app out automatically, and the sign-out routing (Section 10.6) goes to Login, which shows a snackbar "Account deleted" (placeholder). There is no separate success screen: step 3 shows its spinner until the sign-out happens. The flow remembers that the sign-out was its own with a one-shot in-memory flag set just before the last step and cleared whenever the flow ends or fails, so a later unrelated sign-out shows the generic message. The previous account's local data is cleared (Section 10.6).
 
 **Back stack.** The deletion screen sits on top of the caller. It is removed from the back stack when it ends: success (to Login) or Sign out.
@@ -619,3 +622,5 @@ Principle: test our logic against fakes; test Firebase's real behavior only thro
 - Deletion rules and marker clarified after a third review: while the marker is set the owner may read and delete but not create or update; the marker write must be server-confirmed; the interrupted-after-account-document case leaves a usable empty account and is not resumed automatically; a missing account document is created only at launch or after sign-in or verification.
 - Gate reacts live only to the deletion marker appearing; the marker disappearing or the account document being deleted is ignored, and a device running the deletion applies no gate event except its own sign-out.
 - Gate shows the disclaimer again when a rejected acceptance write is reverted (live event); deletion gets a supported scale and quota handling; offline deletion test reworded.
+- Firestore confirmed as the database. Status line updated. Data-model requirement added: keep the document count low (deletion quota, reads and writes), with a logical nested structure.
+- Status line corrected to final review (not yet ready). Authentication and disclaimer are implemented before the data model: the deletion flow uses an extensible list of locations and starts with minimal rules.
