@@ -1,0 +1,133 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: users
+// Document ID: {uid} (matches Firebase Auth UID; strictly no PII stored)
+// Fields:
+//   - acceptedDisclaimerVersion: int (optional, 0..10000) - version of disclaimer accepted by user
+//   - acceptedDisclaimerAt: timestamp (optional, <= request.time) - when the disclaimer was accepted
+//   - deletionPending: bool (optional; must be absent or false on create; immutable once true) - account deletion marker
+//   - deletionStartedAt: timestamp (optional, <= request.time) - when account deletion started
+//
+// Note: No subcollections or other top-level collections are in scope yet;
+// all other paths are denied by the root default-deny rule.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the user's email is verified in the Firebase Auth ID token
+    function isEmailVerified() {
+      return isAuthenticated() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    // Check if the authenticated user owns the document by UID
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Check if the user owns the document and has a verified email
+    function isVerifiedOwner(uid) {
+      return isOwner(uid) && isEmailVerified();
+    }
+
+    // Validate that the incoming document contains only the allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate that specified fields are not modified during an update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Check that the existing account document is not marked for deletion
+    function isDeletionNotPending() {
+      return !('deletionPending' in resource.data) ||
+        resource.data.deletionPending != true;
+    }
+
+    // Check whether the incoming write sets deletionPending to true
+    function isSettingDeletionPending(data) {
+      return 'deletionPending' in data && data.deletionPending == true;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Validate the schema, types, and value bounds of a users/{uid} document.
+    // Empty documents ({}) and partial documents with valid optional fields are allowed.
+    function isValidAccountDoc(data) {
+      return hasOnlyAllowedFields(data, [
+          'acceptedDisclaimerVersion',
+          'acceptedDisclaimerAt',
+          'deletionPending',
+          'deletionStartedAt'
+        ]) &&
+        (!('acceptedDisclaimerVersion' in data) ||
+          (data.acceptedDisclaimerVersion is int &&
+           data.acceptedDisclaimerVersion >= 0 &&
+           data.acceptedDisclaimerVersion <= 10000)) &&
+        (!('acceptedDisclaimerAt' in data) ||
+          (data.acceptedDisclaimerAt is timestamp &&
+           data.acceptedDisclaimerAt <= request.time)) &&
+        (!('deletionPending' in data) ||
+          data.deletionPending is bool) &&
+        (!('deletionStartedAt' in data) ||
+          (data.deletionStartedAt is timestamp &&
+           data.deletionStartedAt <= request.time));
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      // Verified owner may read their own account document (including while deletionPending == true)
+      allow read: if isVerifiedOwner(uid);
+
+      // Verified owner may initialize their account document ({} or acceptedDisclaimerVersion: 0),
+      // provided deletionPending is absent or false
+      allow create: if isVerifiedOwner(uid) &&
+        isValidAccountDoc(request.resource.data) &&
+        !isSettingDeletionPending(request.resource.data);
+
+      // Verified owner may update their account document only if deletion is not already pending;
+      // disclaimer fields cannot be mutated in the same update that sets deletionPending = true
+      allow update: if isVerifiedOwner(uid) &&
+        isDeletionNotPending() &&
+        isValidAccountDoc(request.resource.data) &&
+        (!isSettingDeletionPending(request.resource.data) ||
+          areImmutableFieldsUnchanged(['acceptedDisclaimerVersion', 'acceptedDisclaimerAt']));
+
+      // Verified owner may delete their own account document (including while deletionPending == true)
+      allow delete: if isVerifiedOwner(uid);
+    }
+  }
+}

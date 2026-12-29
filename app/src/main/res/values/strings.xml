@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">MediTrack</string>
+
+    <!-- Accessibility content descriptions -->
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_show_password">Show password</string>
+    <string name="cd_hide_password">Hide password</string>
+    <string name="cd_step_completed">Completed</string>
+    <string name="cd_step_in_progress">In progress</string>
+    <string name="cd_step_incomplete">Incomplete</string>
+    <string name="cd_step_pending">Pending</string>
+    <string name="cd_warning">Warning</string>
 </resources>
