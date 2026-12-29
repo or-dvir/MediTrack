@@ -4,13 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hotmail.or_dvir.meditrack.auth.presentation.navigation.MediTrackNavHost
 import com.hotmail.or_dvir.meditrack.core.designsystem.theme.MediTrackTheme
 import com.hotmail.or_dvir.meditrack.core.domain.ThemeMode
 import com.hotmail.or_dvir.meditrack.core.domain.ThemePreferencesRepository
@@ -28,13 +24,7 @@ class MainActivity : ComponentActivity() {
                 initialValue = ThemeMode.SYSTEM,
             )
             MediTrackTheme(themeMode = themeMode) {
-                Scaffold { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                    )
-                }
+                MediTrackNavHost()
             }
         }
     }
