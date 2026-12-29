@@ -1,6 +1,6 @@
 # MediTrack - Design & Implementation Spec
 
-> **Single source of truth.** Every decision or change goes in this document. Agents implement from this file. Status: **DRAFT** - implementation in progress. Anything marked `OPEN` or `RESEARCH` is not decided; do not implement it until resolved. Ask Or. "MediTrack" is a temporary working name (see Section 9).
+> **Single source of truth.** Every decision or change goes in this document. Agents implement from this file. Status: **DRAFT** - authentication flow and disclaimer are in final review; the data model and the remaining screens are still open. Anything marked `OPEN` or `RESEARCH` is not decided; do not implement it until resolved. Ask Or. "MediTrack" is a temporary working name (see Section 9).
 
 ---
 
@@ -22,6 +22,7 @@ Before any feature work:
 No Firebase project exists yet. When Or creates the Firebase projects (dev and prod, see Section 4), remind Or of these settings. The agent cannot do them itself.
 
 - **Email enumeration protection: OFF** (Firebase console, Authentication, Settings, User actions). It is on by default for projects created on or after September 15, 2023. Turning it off gives specific sign-in errors (for example "no account with this email" vs "wrong password"). Trade-off accepted by Or: the sign-in endpoints can reveal whether an email is registered.
+- **Stay on the free Spark plan; never upgrade or add billing details** (Or's decision). Cloud Storage for Firebase (it requires the paid Blaze plan), Cloud Functions and extensions are therefore not available, and the free daily Firestore quotas are hard limits (Section 10.8).
 - **One account per email address: ON.** Believed to be under Authentication, Settings, User account linking. The agent verifies the exact location in the current docs.
 - **Firestore security rules must require a verified email** (see Section 7.1).
 
@@ -88,7 +89,7 @@ General rules:
 - [MVP] Google sign-in. Firebase decides whether the account is verified; the app never assumes it from the sign-in method.
 - [MVP] Password reset.
 - [MVP] Account deletion: the user can delete their account and all their data from Firebase (Section 10.8).
-- [MVP] Multi-device sync of all data, offline-first. Firestore provides most of this; images in Firebase Storage need their own loading/caching design.
+- [MVP] Multi-device sync of all data, offline-first. Firestore provides most of this; images stored as Firestore documents (Section 2.6) need their own loading/caching design.
 - [MVP] Disclaimer shown to the user, who must accept it (see 2.9).
 - [MVP] Theme selection: system default, always light, always dark.
 - [MVP, low priority] App lock (biometric), toggled in settings. Offered to the user after their first login, with a "don't show again" option; always toggleable in settings. Designed together with the settings screen, not the auth screens. If the basic version turns out not to be easy, move it to future.
@@ -96,7 +97,10 @@ General rules:
 
 ### 2.6 Images
 
-- [MVP] Images are uploaded to Firebase (Firebase Storage; Firestore cannot hold images) so they sync across devices.
+- [MVP] Images are stored in Firestore, one document per image, so they sync across devices. Firebase Storage is not available because it requires the paid Blaze plan, and the project stays on the free Spark plan (Section 0). Each image is resized and compressed to high quality while staying well below Firestore's 1 MiB document limit, including encryption overhead. Start with about 1,600 px on the long edge and roughly 500 to 700 KB, with exact limits decided with the data model. The original photo is not synced: other devices get the stored, resized version. A better image storage system is a future item (Section 2.8).
+- Keep image IDs and list metadata with the item or profile so lists can load without reading image documents. Fetch image bytes on demand when displayed, generate thumbnails locally and cache them. Offline, show cached thumbnails or images when available and a placeholder when absent. Firestore may evict cached documents, so offline access to every synced photo is not guaranteed.
+- Plan against the project's 1 GiB free storage quota, including other documents and indexes. Estimate image capacity from expected sizes and document overhead when designing the data model, and confirm a budget with Or then. The 2,000-image deletion target in Section 10.8 is a stress case. It does not imply that many images fit in the free quota. The app cannot reliably determine remaining project storage from a device. Any local estimate is advisory. Offline writes may be rejected on sync, so retain the local photo across app restarts until the server confirms the upload or the user discards it. Show pending and failed uploads in the UI, with a retry option after space is freed.
+- Offline access uses the available cache. Whether users need an explicit option to keep selected photos offline is open for the data model and image design discussion.
 - [MVP] Profile pictures **must** be encrypted before upload (they can show people's faces, including children).
 - [MVP] Multiple pictures per item, encrypted with the same logic. Whether encryption is a global setting or a per-item/per-profile choice is decided later.
 - Rejected alternative: a pointer to a local device image (simpler, but breaks multi-device sync).
@@ -114,6 +118,7 @@ General rules:
 - [FUTURE] Cross-account family sharing.
 - [FUTURE] Multi-language support. Translations are future, but the code must use string resources from day one (no hardcoded user-facing strings).
 - [FUTURE] [RESEARCH] Medicine information from official REST APIs, and barcode scanning to auto-fill an item's details. See 2.9 for requirements.
+- [FUTURE] [RESEARCH] Rethink image storage: full-resolution sync needs a storage system beyond Firestore (Section 2.6). Firebase Storage requires the paid plan and is not an option. Evaluate later, for example the user's own Google Drive (app data folder: more code, a Google sign-in on every device, and it would block cross-account family sharing) or other free services that need no payment details.
 
 ### 2.9 Safety, disclaimer and external data
 
@@ -135,7 +140,7 @@ General rules:
 | Dependency injection | Koin |
 | Auth | Firebase Authentication (email/password with email verification, Google sign-in, password reset). Google sign-in uses Google's currently recommended method; the agent verifies it in the current docs (the old Google Sign-In library is believed to be deprecated). |
 | Database | Firebase Firestore (offline-first, multi-device sync), selected for the MVP. Revisit only if data-model design exposes a blocking issue. |
-| File storage | Firebase Storage (profile pictures encrypted client-side) |
+| File storage | None. Images are encrypted client-side and stored as Firestore documents (Section 2.6); Firebase Storage needs the paid plan and is not used |
 | Local DB | None (no Room) |
 | Networking | REST APIs are wanted eventually (official sources only, see 2.9). Not in the MVP (future, research needed). Library choice `OPEN`. |
 | Build config | Gradle Version Catalog (`gradle/libs.versions.toml`), BOMs where available |
@@ -203,6 +208,7 @@ Source: `github.com/or-dvir/agents-config/rules.md`.
 - How multi-condition dosage is stored (see 2.2).
 - Global search across all profiles of the account (client-side over cached data is the working assumption; Firestore has no full-text search).
 - MVP fields to cover: active/inactive state, optional profile birth date, default-profile marker, the account document (accepted disclaimer version and time, and the account-deletion marker, Section 10.8). All user data lives under one root per user in a logical nested structure, not flat (Section 10.8). Future features (archive, opened/expiry dates, weight, categories) must not be stored yet, but the model should not make them hard to add.
+- **Document count matters.** Account deletion (Section 10.8) deletes documents in batches, but every deleted document counts toward the free plan's quota of about 20,000 deletes per day for the whole project; reads and writes are also counted per document. The data model must therefore keep the number of documents small for high-volume data, for example by grouping history entries into one document per item per month, keyed by entry id so that two devices adding entries at the same time do not overwrite each other, while keeping a logical nested structure. Each grouped document must stay well below Firestore's 1 MiB document limit (for example at most 1,000 entries; when that is reached, another document is started for the same period). The structure is decided with Or when the data model is designed; the supported deletion scale (Section 10.8) is the target to design against.
 - Security rules. They must require a verified email, so unverified users are blocked on the server side too.
 
 ### 7.2 Image encryption
@@ -212,6 +218,7 @@ Source: `github.com/or-dvir/agents-config/rules.md`.
 - Key management and where the key lives.
 - How multiple devices (and later, family members) obtain the key.
 - Shared encryption logic for profile and item pictures.
+- Image size and quality limits, the per-item image count, and how the encrypted image bytes are stored (one document per image with a bytes field), so each document stays well below 1 MiB (Section 2.6).
 
 ---
 
@@ -230,8 +237,8 @@ Source: `github.com/or-dvir/agents-config/rules.md`.
 
 | Topic | Status |
 |---|---|
-| Firestore vs DB-style alternative | Revisit after spec is complete, before implementation |
-| Firestore data model | Open |
+| Firestore vs DB-style alternative | Decided: Firestore stays (Section 3). Revisit only if the data-model design exposes a blocking issue |
+| Firestore data model | Open. Design for a low document count (Section 7.1) and a logical nested structure under one root per user (Section 10.8) |
 | Image encryption design | Open |
 | Dosage structure (multiple conditions, frequency per condition) and its UI component | Open |
 | Dose recommendation by profile age/weight, and its warning design | Open, needs careful design |
@@ -249,8 +256,8 @@ Source: `github.com/or-dvir/agents-config/rules.md`.
 | Auth flow and Firestore security rules | Auth flow decided (Sections 10.1 and 10.6); security rules open |
 | Testing approach | Proposed in Section 12. Discuss mocks vs fakes, screenshot tests, tools and naming before writing the tests. |
 | Disclaimer text and Decline dialog wording | Placeholder. Review the specific text before implementation (open-source and forks wording, official source link, legal review, future third-party sources note). Finalize during implementation or straight after, before release. None of this blocks implementation |
-| Image storage structure | Open: how images are organized (per user, profile, medicine). Decide with the data model. Deletion needs all of a user's images findable from one place (Section 10.8) |
-| Deletion scale and quotas | Placeholder scale in Section 10.8 (about 20,000 documents and 2,000 images per run); confirm with Or. Free-plan daily delete quota believed to be 20,000; the agent verifies |
+| Image storage structure | Open: where the image documents sit in the nested structure (for example under the item), the per-item image limit, and the image size and quality numbers. Decide with the data model (Sections 2.6 and 7.2). Deletion walks them like any other documents (Section 10.8) |
+| Deletion scale and quotas | Placeholder scale in Section 10.8 (about 20,000 documents including up to 2,000 image documents per run); confirm with Or. Free-plan daily delete quota believed to be 20,000; the agent verifies |
 | Account deletion flow copy | Placeholders (confirm text, warnings, status words). Discuss while implementing or directly after; does not block implementation |
 | Image loading library | Open |
 | Adopt actual Material 3 Expressive APIs | Open |
@@ -492,7 +499,7 @@ Decline dialog (opens from Decline and from Back; styling follows the Material 3
 
 ### 10.8 Account deletion flow (shared)
 
-One flow, used by the Decline dialog (Section 10.7) and later by the settings screen. Deleting an account is not atomic (Firebase Auth, Firestore and Storage are separate systems and deleted data cannot be rolled back), so the flow is resumable and reports exactly what happened. All copy, icons and colors are placeholders.
+One flow, used by the Decline dialog (Section 10.7) and later by the settings screen. Deleting an account is not atomic (Firebase Auth and Firestore are separate systems and deleted data cannot be rolled back), so the flow is resumable and reports exactly what happened. All copy, icons and colors are placeholders.
 
 [![Deletion flow: confirm and reauthentication](https://github.com/or-dvir/MediTrack/raw/main/docs/design/deletion-flow-screens.png)](https://github.com/or-dvir/MediTrack/blob/main/docs/design/deletion-flow-screens.png)
 
@@ -502,7 +509,7 @@ One flow, used by the Decline dialog (Section 10.7) and later by the settings sc
 
 **Reauthentication.** Skipped when the sign-in is recent enough that Firebase will not ask for it (the agent determines the rule, for example from the time of the last sign-in); otherwise the dialog is shown before the first step. Firebase has the final say: if the app decides to skip but Firebase still requires a recent login (at any step, most likely the last, after the data is already gone), the app shows the same dialog at that point and then continues with that step. Cancelling it ends the run as failed (the cards show what was deleted) and Try again continues. The dialog names the account and offers only the sign-in methods the account has (password, Google, or both). Buttons: Cancel and Continue (Continue only confirms identity; the deletion starts from the confirm screen). A wrong account (for example a different Google account) must be rejected. Cancel before the first step returns to the confirm screen.
 
-**Steps, in this order, one at a time:** (1) delete the user's images in Storage, (2) delete the user's Firestore data, (3) delete the Auth user last (after it, the rules deny access to the data). Inside a step the agent may work in parallel. Every step is idempotent: repeating a finished step completes immediately, so no per-step progress is stored locally. All of a user's data and images live under one root per user in a logical nested structure, not flat (for example `users/{uid}/profiles/...` in Firestore and `users/{uid}/...` in Storage), so deletion can walk every level; the exact structure is decided with the data model (Sections 7.1 and 9). Firestore has no folder delete, and deleting a document leaves its subcollections behind, so the agent deletes every nested level itself, from the client, in batches (no paid Cloud Functions or extensions).
+**Steps, in this order, one at a time:** (1) delete the user's image documents in Firestore, (2) delete the user's Firestore data, (3) delete the Auth user last (after it, the rules deny access to the data). Inside a step the agent may work in parallel. Every step is idempotent: repeating a finished step completes immediately, so no per-step progress is stored locally. All of a user's data and images live under one root per user in a logical nested structure, not flat (for example `users/{uid}/profiles/...`, with the image documents placed logically inside it), so deletion can walk every level; the exact structure is decided with the data model (Sections 7.1 and 9). Firestore has no folder delete, and deleting a document leaves its subcollections behind, so the agent deletes every nested level itself, from the client, in batches (no paid Cloud Functions or extensions).
 
 **Marker.** Written on the user's account document after confirmation and reauthentication, just before step 1 (cancelling earlier writes nothing). The marker is written with an operation that only succeeds when the server has accepted it (it fails when offline); if it fails, nothing is deleted and the connection error is shown. The account document is the very last Firestore document deleted, immediately before the Auth user, so the marker lives as long as the data. While the marker exists the account is blocked: the Firestore rules allow the owner to read and delete their own data (the deletion has to read it to find it) but deny every create and update, and the gate keeps the normal app screens blocked, and the account-document listener makes every signed-in device show the deletion screen (Section 10.6), at launch or live. The deletion screen can be resumed on any device. If the app stops after the account document is deleted but before the Auth user is deleted, an empty account remains (no data): the gate creates a new account document for it and the user can delete the account again. This case is not resumed automatically. A device that sees the marker disappear or the account document deleted keeps its current screen and does nothing (the deletion is almost finished); it is signed out when the Auth user is deleted. This residual risk is accepted; there is no tombstone, because removing one would need a paid server process.
 
@@ -512,7 +519,9 @@ One flow, used by the Decline dialog (Section 10.7) and later by the settings sc
 
 **Connection.** Before starting and before each step the app checks that the device is online; if not, the step fails with a "needs a connection" message. Every step must also end in success or failure within bounded time (suggested: about 30 s without progress counts as failure), because Firestore deletes stay pending when the server is unreachable. The agent chooses the mechanism and writes a test or manual-test step (Section 8, Testing).
 
-**Supported scale.** The client-side deletion is designed for about 20,000 Firestore documents total per account, including the account document, and 2,000 images in one run (placeholder numbers, Or to confirm). The free Firestore quota is 20,000 document deletes per project per day, so this scale uses the full daily allowance if no other deletes have used it; if the quota is exhausted, the deletion remains incomplete and can resume after quota reset. The agent verifies current quotas, handles quota errors as Incomplete with a specific message (placeholder: "Daily delete quota reached. Try again after it resets."), and tests both the supported dataset and retry after quota exhaustion; Or runs the tests (Section 12).
+**Supported scale.** The client-side deletion is designed for about 20,000 Firestore documents total per account, including the account document and up to 2,000 image documents, in one run (placeholder numbers, Or to confirm). The free Firestore quota is 20,000 document deletes per project per day, so this scale uses the full daily allowance if no other deletes have used it; if the quota is exhausted, the deletion remains incomplete and can resume after quota reset. The agent verifies current quotas, handles quota errors as Incomplete with a specific message (placeholder: "Daily delete quota reached. Try again after it resets."), and tests both the supported dataset and retry after quota exhaustion; Or runs the tests (Section 12).
+
+**Before the data model exists.** The authentication flow and the disclaimer are implemented before the data model is designed. Until then the account document (`users/{uid}`) holds only the disclaimer acceptance and the deletion marker. The deletion flow is built with an extensible list of the user's data and image locations (at first only the account document), and every later feature adds its own locations and its own deletion tests. The Firestore rules start minimal: verified email, owner only, and the marker rule (Section 10.8).
 
 **Success.** Reported only when all three steps are complete. Deleting the Auth user signs the app out automatically, and the sign-out routing (Section 10.6) goes to Login, which shows a snackbar "Account deleted" (placeholder). There is no separate success screen: step 3 shows its spinner until the sign-out happens. The flow remembers that the sign-out was its own with a one-shot in-memory flag set just before the last step and cleared whenever the flow ends or fails, so a later unrelated sign-out shows the generic message. The previous account's local data is cleared (Section 10.6).
 
@@ -555,16 +564,19 @@ One flow, used by the Decline dialog (Section 10.7) and later by the settings sc
 
 **Disclaimer (10.7)**
 - Firestore rules allow the user to write only their own acceptance, and only when verified.
-- Account deletion from the Decline dialog: whether Firebase asks for a recent login (re-authentication) before deleting, especially for a returning user, and how to handle it; and that deleting the account removes the user's Firestore data and stored images (or what must be deleted explicitly).
+- Account deletion from the Decline dialog: whether Firebase asks for a recent login (re-authentication) before deleting, especially for a returning user, and how to handle it; and that deleting the account removes the user's Firestore data, including the image documents (or what must be deleted explicitly).
 - First-launch-offline behavior (shows the disclaimer again).
 
 **Account deletion (10.8)**
 - Whether Firebase requires recent authentication before deleting the Auth user, how to detect a recent sign-in, and the exact error for a reauthentication with the wrong account.
-- How to delete all of a user's Firestore data from the client (documents and subcollections have no one-call delete) and all Storage files in the per-user location; that the security rules let the user delete their own data and the marker; that deleting the Auth user also signs out.
-- What each step does when the server is unreachable (Firestore deletes stay pending offline; Auth and Storage fail after their own retries), a bounded-time mechanism for every step (watchdog or a server-confirmed operation), and how to check that the device is online.
+- How to delete all of a user's Firestore data from the client (documents and subcollections have no one-call delete) including the image documents; that the security rules let the user delete their own data and the marker; that deleting the Auth user also signs out.
+- What each step does when the server is unreachable (Firestore deletes stay pending offline; Auth fails after its own retries), a bounded-time mechanism for every step (watchdog or a server-confirmed operation), and how to check that the device is online.
 - That the rules enforce the marker (while it is set the owner can read and delete their own data but not create or update it; the gate keeps the app screens blocked), that other signed-in devices show the deletion screen through the account-document listener, how many extra reads the rule costs, how to make the marker write server-confirmed (it must fail when offline), and the resume behavior after the app is killed during each step.
 - That the sign-out caused by deleting the Auth user is recognized as the deletion's own (one-shot flag set before the last step and cleared whenever the flow ends or fails), so Login shows "Account deleted" and a stale flag cannot mislabel a later sign-out.
 - The current free-plan quotas for deletes, writes and reads, the exact error when a quota is exceeded, and that batched deletion of the supported scale (Section 10.8) completes within them or resumes cleanly.
+
+**Images as Firestore documents (2.6)**
+- The largest image that fits in a document together with the encryption overhead, storage and index overhead for the budget in Section 2.6, the local Firestore cache size and eviction (the default cache may be too small for many images), and the read counts when loading lists and images on demand (the free plan allows about 50,000 reads per day).
 
 ### 11.2 Error handling
 
@@ -595,6 +607,7 @@ Principle: test our logic against fakes; test Firebase's real behavior only thro
 6. **Who runs what:** the agent writes the tests and does not run builds or tests itself; Or builds and runs them (Section 8, Testing).
 7. **Account deletion (Section 10.8):** unit tests for the deletion use case (step order images, data, account; stop on the first failure; Try again resumes; repeating finished steps is a no-op; success only when all three are done; marker written with server confirmation after reauthentication and before step 1, account document deleted last) and ViewModel tests for the confirm state (button disabled until checked), progress states, reauthentication and the connection check.
 8. **Deletion risk tests (written by the agent, run by Or):** interruption after reauthentication, after images and after data (the account document still exists) with automatic resume, and interruption after the account document is deleted (an empty account remains and is usable; no automatic resume is expected); an offline step does not report success until the server confirms after reconnection; deleting a test dataset at the supported scale (Section 10.8); a simulated Firestore quota error leaves deletion incomplete and a later retry resumes successfully; marker enforcement from another session (a rules test on the emulator); the marker disappearing during a deletion does not navigate any device away (the deleting device and a second one); the sign-out caused by the deletion shows the "Account deleted" message, and a stale flag after a failed last step does not mislabel a later sign-out.
+9. **Image storage tests:** reject an image that exceeds the document size limit after encryption overhead, including when compression cannot reduce it enough. Simulate a quota failure during upload and verify the UI reports failure and permits retry. Verify pending photos survive a restart until confirmed or discarded. Verify lists do not fetch image bytes, cached images display offline, and an evicted image shows a placeholder offline and loads when connectivity returns.
 ---
 
 ## 13. Change Log
@@ -619,3 +632,7 @@ Principle: test our logic against fakes; test Firebase's real behavior only thro
 - Deletion rules and marker clarified after a third review: while the marker is set the owner may read and delete but not create or update; the marker write must be server-confirmed; the interrupted-after-account-document case leaves a usable empty account and is not resumed automatically; a missing account document is created only at launch or after sign-in or verification.
 - Gate reacts live only to the deletion marker appearing; the marker disappearing or the account document being deleted is ignored, and a device running the deletion applies no gate event except its own sign-out.
 - Gate shows the disclaimer again when a rejected acceptance write is reverted (live event); deletion gets a supported scale and quota handling; offline deletion test reworded.
+- Firestore confirmed as the database. Status line updated. Data-model requirement added: keep the document count low (deletion quota, reads and writes), with a logical nested structure.
+- Status line corrected to final review (not yet ready). Authentication and disclaimer are implemented before the data model: the deletion flow uses an extensible list of locations and starts with minimal rules.
+- Data-model note refined after review: batched deletes still count per document toward the quota; grouped documents get a size bound (well below 1 MiB, for example at most 1,000 entries, then a new document for the same period).
+- Free Spark plan only (no billing details): Firebase Storage is not used. Images are encrypted, resized to high quality and stored as one Firestore document per image; a better image storage system is listed as a future item. Spec updated in Sections 0, 2.5, 2.6, 2.8, 3, 7.2, 9, 10.8 and 11.1.
