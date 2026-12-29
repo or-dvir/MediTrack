@@ -370,7 +370,7 @@ Screens are designed one at a time. Each screen's decisions are recorded here on
 - Primary action: "Send reset link," using the same filled pill style as the other auth screens.
 - After Firebase accepts the request, show a confirmation with the runtime email address and ask the user to check their inbox or spam folder. Exact copy is a placeholder.
 - Show a text-style "Back to login" action consistently in each screen state. Its final styling and placement must be discussed before implementation.
-- Resend is offered as an inline text action with a 60-second countdown. A sent-email count is not currently part of this screen.
+- The confirmation offers Resend as an inline text action with a 60-second countdown. Show the address used for the request and a "Change email" action that returns to the editable form with that address prefilled. The cooldown still applies to that address. A sent-email count is not currently part of this screen.
 - Keep the same small email icon in the same position in every state. The sent state may overlay a success checkmark; an email-related error may overlay an X. Icon choice and styling are placeholders.
 
 **Behavior and errors**
@@ -457,7 +457,7 @@ Back from Login exits the app. Back from Verification signs the user out and ret
 
 **Verification: checking.**
 - Manual (button): show loading in the button; reload the Firebase user; if verified, force-refresh the ID token (so Firestore rules see the verified claim, Section 11.1); then evaluate the gate. If not verified, stay and show the "not verified yet" message. If the reload fails (offline or other), show a separate error, not the "not verified yet" message.
-- Automatic: once when the screen resumes, and once at launch when the cached state is unverified and the device is online. Silent: no loading in the button, no message if it fails or if the user is still unverified. Guarded so a manual and an automatic check never run at the same time. No polling, no timers. It never sends an email.
+- Automatic: once when the screen resumes, and once at launch when the cached state is unverified and the device is online. Do not show loading, errors or an unverified message for automatic checks. On success, use the same checkmark and transition on the Verification screen as a manual check. Guarded so a manual and an automatic check never run at the same time. No polling, no timers. It never sends an email.
 - Success: both manual and automatic checks use the same success path. After verification and token refresh succeed, show a small checkmark in the button for about 400-500 ms (keep the duration as one constant), then apply the next gate result once. Ignore duplicate success notifications during this transition. The checkmark appears without animation when system animations are off. If the user signs out or the session changes, cancel the pending transition and follow the current session.
 
 **Verification: resend.** Resend sends a new verification email to the current user. Success: restart the 60 s cooldown and increase the sent-email count (shown from the second email on). Firebase `TOO_MANY_REQUESTS`: 60 s countdown on the link and a message. Other errors: message, no cooldown change. All guards live in the logic, not only the UI (Section 10.3).
